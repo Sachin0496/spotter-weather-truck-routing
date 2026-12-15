@@ -1,0 +1,2 @@
+# Used by Vercel's Python runtime (api/index.py). Local setup uses backend/requirements*.txt.
+-r backend/requirements.txt
