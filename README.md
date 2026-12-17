@@ -16,10 +16,14 @@ departure time and the load weight. The app:
 
 ![Denver to Salt Lake City: recommended route coloured by checkpoint risk, alternatives in grey, snow forecast heatmap with the 0–48 h slider](docs/screenshot.png)
 
-**Live app:** _add the hosted URL here_ · **Walkthrough:** _add the Loom link here_
+**Live app:** https://spotter-weather-truck-routing-9nnw.onrender.com · **Walkthrough:** _add the Loom link here_
+
+> The live app is on Render's free tier, which sleeps after 15 minutes idle. The
+> first request after that takes about a minute to wake it; later requests are fast.
 
 No API keys are needed: routing, geocoding, weather and map tiles all use free
-public services (OSRM, Photon, Open-Meteo, OpenFreeMap).
+public services (OSRM, Photon with Open-Meteo's geocoder as a fallback,
+Open-Meteo, OpenFreeMap).
 
 ---
 
@@ -232,7 +236,10 @@ arrays.
 
 ### `GET /api/geocode?q=…` · `GET /api/health`
 
-Place suggestions (Photon / OpenStreetMap, biased to the US), and a liveness check.
+Place suggestions (Photon / OpenStreetMap, biased to the US; Open-Meteo's
+geocoder when Photon is unreachable), and a liveness check.
+`/api/health?deep=1` also checks that each upstream provider answers, with DNS,
+TCP and HTTP timings.
 
 ---
 
@@ -244,6 +251,16 @@ brotli/gzip, and API JSON is gzipped.
 
 - **Docker** (Render, Railway, Fly.io, Koyeb…): `docker build -t truck-routing . && docker run -p 8000:8000 truck-routing`.
   Set `DJANGO_SECRET_KEY`, and `DJANGO_ALLOWED_HOSTS` if the host is not `*.onrender.com` or `*.vercel.app`.
+- **Render** (how the live app runs): New → Web Service → the public repo →
+  Docker runtime, Free plan, health check path `/api/health`. Set
+  `DJANGO_SECRET_KEY` and `UPSTREAM_HOST_OVERRIDES=api.open-meteo.com=188.40.99.226`.
+  Two quirks of Render's network, both handled:
+  - Photon refuses connections from Render, so place search falls back to
+    Open-Meteo's geocoder.
+  - Open-Meteo's nearest server to Render's Oregon region accepts connections
+    and never replies. The override pins `api.open-meteo.com` to its European
+    server; TLS still verifies the real host name. `/api/health?deep=1` shows
+    whether each provider answers.
 - **Vercel**: `vercel deploy`. `vercel.json` builds the frontend as static files
   and runs Django as a Python function (`api/index.py`) for `/api/*`.
 
@@ -254,6 +271,7 @@ brotli/gzip, and API JSON is gzipped.
 | `DJANGO_ALLOWED_HOSTS` | localhost, `.vercel.app`, `.onrender.com` | comma-separated |
 | `OSRM_BASE_URL` | public demo server | point at your own OSRM for speed and truck profiles |
 | `OPEN_METEO_API_KEY` | none | commercial Open-Meteo key, raises rate limits |
+| `UPSTREAM_HOST_OVERRIDES` | none | pin hosts to addresses, e.g. `api.open-meteo.com=188.40.99.226` (see below) |
 
 ---
 
