@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import logging
+import time
+
 import requests
 from django.conf import settings
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
+
+log = logging.getLogger(__name__)
 
 
 class UpstreamError(Exception):
@@ -38,12 +43,16 @@ def session() -> requests.Session:
 
 
 def get_json(url: str, params: dict | None = None, *, service: str, timeout: float | None = None) -> object:
+    started = time.monotonic()
     try:
         resp = session().get(url, params=params, timeout=timeout or settings.UPSTREAM_TIMEOUT_SECONDS)
     except requests.Timeout as exc:
+        log.warning("%s timed out after %.1fs", service, time.monotonic() - started)
         raise UpstreamError(f"{service} is not responding right now; please try again.", status=504) from exc
     except requests.RequestException as exc:
+        log.warning("%s failed after %.1fs: %s", service, time.monotonic() - started, exc.__class__.__name__)
         raise UpstreamError(f"{service} is unreachable ({exc.__class__.__name__}).") from exc
+    log.info("%s: HTTP %s in %.1fs", service, resp.status_code, time.monotonic() - started)
     if resp.status_code == 429:
         raise UpstreamError(f"{service} rate limit reached; please try again in a minute.", status=503)
     if resp.status_code >= 500:

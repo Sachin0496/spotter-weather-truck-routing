@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 
@@ -17,7 +19,7 @@ from .serializers import HeatmapRequestSerializer, PlanRequestSerializer
 from .services import geo, geocode, planner
 from .services.risk import RISK_LABELS
 from .services.routing import get_routes
-from .services.upstream import UpstreamError
+from .services.upstream import UpstreamError, get_json
 
 log = logging.getLogger(__name__)
 
@@ -33,7 +35,28 @@ def exception_handler(exc, context):
 
 @api_view(["GET"])
 def health(request: Request) -> Response:
-    return Response({"status": "ok"})
+    """Liveness check. `?deep=1` also checks that each upstream provider answers."""
+    if request.query_params.get("deep") != "1":
+        return Response({"status": "ok"})
+    probes = {
+        "photon": (settings.PHOTON_URL, {"q": "Denver", "limit": 1}),
+        "open_meteo_geocode": (settings.OPEN_METEO_GEOCODE_URL, {"name": "Denver", "count": 1}),
+        "osrm": (f"{settings.OSRM_BASE_URL}/route/v1/driving/-104.99,39.74;-105.27,40.01", {"overview": "false"}),
+        "open_meteo": (settings.OPEN_METEO_URL, {"latitude": 39.7, "longitude": -105.0, "hourly": "wind_speed_10m"}),
+    }
+
+    def check(item):
+        name, (url, params) = item
+        started = time.monotonic()
+        try:
+            get_json(url, params, service=name, timeout=15)
+            return name, {"ok": True, "seconds": round(time.monotonic() - started, 2)}
+        except UpstreamError as exc:
+            return name, {"ok": False, "seconds": round(time.monotonic() - started, 2), "error": str(exc)}
+
+    with ThreadPoolExecutor(len(probes)) as pool:
+        upstreams = dict(pool.map(check, probes.items()))
+    return Response({"status": "ok", "upstreams": upstreams})
 
 
 @api_view(["GET"])

@@ -175,3 +175,50 @@ def test_heatmap_endpoint(stub_upstream):
 def test_geocode_latlon_shortcut():
     resp = APIClient().get("/api/geocode", {"q": "41.88, -87.63"})
     assert resp.json()["results"][0]["lat"] == pytest.approx(41.88)
+
+
+def test_geocode_falls_back_to_open_meteo(monkeypatch):
+    from routing.services import geocode
+    from routing.services.upstream import UpstreamError
+
+    def fake_get_json(url, params=None, *, service, timeout=None):
+        if "Photon" in service:
+            raise UpstreamError("Place search (Photon) is unreachable (ConnectionError).")
+        assert params["name"] == "Springfield"
+        return {
+            "results": [
+                {
+                    "name": "Springfield",
+                    "admin1": "Missouri",
+                    "country_code": "US",
+                    "population": 160000,
+                    "latitude": 37.2,
+                    "longitude": -93.3,
+                },
+                {
+                    "name": "Springfield",
+                    "admin1": "Illinois",
+                    "country_code": "US",
+                    "population": 114000,
+                    "latitude": 39.8,
+                    "longitude": -89.6,
+                },
+            ]
+        }
+
+    monkeypatch.setattr(geocode, "get_json", fake_get_json)
+    hits = geocode.search("Springfield, IL")
+    assert hits[0] == {"label": "Springfield, Illinois", "lat": 39.8, "lon": -89.6}
+    assert len(hits) == 2
+
+
+def test_geocode_reports_photon_error_when_fallback_also_fails(monkeypatch):
+    from routing.services import geocode
+    from routing.services.upstream import UpstreamError
+
+    def fake_get_json(url, params=None, *, service, timeout=None):
+        raise UpstreamError(f"{service} is unreachable (ConnectionError).")
+
+    monkeypatch.setattr(geocode, "get_json", fake_get_json)
+    with pytest.raises(UpstreamError, match="Photon"):
+        geocode.search("Nowhere")

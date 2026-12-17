@@ -1,14 +1,19 @@
-"""Place search via Photon (OpenStreetMap data, free, no key)."""
+"""Place search: Photon (OpenStreetMap data, free, no key), with Open-Meteo's
+geocoder as a fallback. Photon refuses connections from some cloud hosts
+(Render, for one), so the fallback keeps search working wherever the app runs."""
 
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 
 from django.conf import settings
 from django.core.cache import cache
 
 from .upstream import UpstreamError, get_json
+
+log = logging.getLogger(__name__)
 
 LATLON = re.compile(r"^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$")
 
@@ -48,8 +53,21 @@ def search(query: str, limit: int = 6) -> list[dict]:
     cached = cache.get(key)
     if cached is not None:
         return cached
+    try:
+        out = _photon(query, limit)
+    except UpstreamError as exc:
+        log.warning("Photon failed (%s); falling back to Open-Meteo geocoding", exc)
+        try:
+            out = _open_meteo(query, limit)
+        except UpstreamError:
+            raise exc from None
+    cache.set(key, out, 24 * 3600)
+    return out
+
+
+def _photon(query: str, limit: int) -> list[dict]:
     params = {"q": query, "limit": limit, "lang": "en", "lat": 39.5, "lon": -98.35}
-    data = get_json(settings.PHOTON_URL, params, service="Place search (Photon)")
+    data = get_json(settings.PHOTON_URL, params, service="Place search (Photon)", timeout=8)
     if not isinstance(data, dict):
         raise UpstreamError("Place search returned an unexpected response.")
     out, seen = [], set()
@@ -60,7 +78,39 @@ def search(query: str, limit: int = 6) -> list[dict]:
             continue
         seen.add(label)
         out.append({"label": label, "lat": float(lat), "lon": float(lon)})
-    cache.set(key, out, 24 * 3600)
+    return out
+
+
+def _open_meteo(query: str, limit: int) -> list[dict]:
+    """Open-Meteo's geocoder matches a place *name* only, so "Denver, CO" is
+    searched as "Denver" and the rest ("CO", "Colorado") ranks the matches."""
+    name, _, rest = query.partition(",")
+    hint = rest.strip().lower()
+    hint = US_STATES.get(hint.upper(), hint).lower()
+    params = {"name": name.strip(), "count": 20, "language": "en", "format": "json"}
+    data = get_json(settings.OPEN_METEO_GEOCODE_URL, params, service="Place search (Open-Meteo)", timeout=10)
+    if not isinstance(data, dict):
+        raise UpstreamError("Place search returned an unexpected response.")
+    results = data.get("results") or []
+
+    def rank(r: dict) -> tuple:
+        admin = (r.get("admin1") or "").lower()
+        country = (r.get("country") or "").lower()
+        hinted = bool(hint) and hint in (admin, country, (r.get("country_code") or "").lower())
+        return (not hinted, r.get("country_code") != "US", -(r.get("population") or 0))
+
+    out, seen = [], set()
+    for r in sorted(results, key=rank):
+        parts = [r.get("name"), r.get("admin1")]
+        if r.get("country_code") != "US":
+            parts.append(r.get("country"))
+        label = ", ".join(p for p in parts if p)
+        if not label or label in seen:
+            continue
+        seen.add(label)
+        out.append({"label": label, "lat": float(r["latitude"]), "lon": float(r["longitude"])})
+        if len(out) >= limit:
+            break
     return out
 
 
@@ -73,3 +123,58 @@ def resolve(place: str | dict) -> dict:
     if not hits:
         raise UpstreamError(f'Could not find a place called "{place}".', status=422)
     return hits[0]
+
+
+US_STATES = {
+    "AL": "Alabama",
+    "AK": "Alaska",
+    "AZ": "Arizona",
+    "AR": "Arkansas",
+    "CA": "California",
+    "CO": "Colorado",
+    "CT": "Connecticut",
+    "DE": "Delaware",
+    "DC": "District of Columbia",
+    "FL": "Florida",
+    "GA": "Georgia",
+    "HI": "Hawaii",
+    "ID": "Idaho",
+    "IL": "Illinois",
+    "IN": "Indiana",
+    "IA": "Iowa",
+    "KS": "Kansas",
+    "KY": "Kentucky",
+    "LA": "Louisiana",
+    "ME": "Maine",
+    "MD": "Maryland",
+    "MA": "Massachusetts",
+    "MI": "Michigan",
+    "MN": "Minnesota",
+    "MS": "Mississippi",
+    "MO": "Missouri",
+    "MT": "Montana",
+    "NE": "Nebraska",
+    "NV": "Nevada",
+    "NH": "New Hampshire",
+    "NJ": "New Jersey",
+    "NM": "New Mexico",
+    "NY": "New York",
+    "NC": "North Carolina",
+    "ND": "North Dakota",
+    "OH": "Ohio",
+    "OK": "Oklahoma",
+    "OR": "Oregon",
+    "PA": "Pennsylvania",
+    "RI": "Rhode Island",
+    "SC": "South Carolina",
+    "SD": "South Dakota",
+    "TN": "Tennessee",
+    "TX": "Texas",
+    "UT": "Utah",
+    "VT": "Vermont",
+    "VA": "Virginia",
+    "WA": "Washington",
+    "WV": "West Virginia",
+    "WI": "Wisconsin",
+    "WY": "Wyoming",
+}
