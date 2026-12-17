@@ -53,7 +53,7 @@ def health(request: Request) -> Response:
         out: dict = {}
         started = time.monotonic()
         try:
-            addrs = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+            addrs = socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)
             out["dns_s"] = round(time.monotonic() - started, 2)
             out["addrs"] = sorted({a[4][0] for a in addrs})
             ip = next(a[4][0] for a in addrs if a[0] == socket.AF_INET)
