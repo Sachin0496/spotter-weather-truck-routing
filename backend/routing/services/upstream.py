@@ -8,13 +8,11 @@ import time
 import requests
 from django.conf import settings
 from requests.adapters import HTTPAdapter
-from urllib3.util import connection as urllib3_connection
 from urllib3.util.retry import Retry
 
-# Resolve and connect over IPv4 only. Some hosts (Render, for one) have no IPv6
-# route, and there an AAAA lookup for api.open-meteo.com hangs for minutes,
-# which stalls every forecast request. Every provider used here has IPv4.
-urllib3_connection.HAS_IPV6 = False
+from . import dns
+
+dns.install()
 
 log = logging.getLogger(__name__)
 

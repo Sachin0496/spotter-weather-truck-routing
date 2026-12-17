@@ -18,7 +18,7 @@ from rest_framework.response import Response
 from rest_framework.views import exception_handler as drf_exception_handler
 
 from .serializers import HeatmapRequestSerializer, PlanRequestSerializer
-from .services import geo, geocode, planner
+from .services import dns, geo, geocode, planner
 from .services.risk import RISK_LABELS
 from .services.routing import get_routes
 from .services.upstream import UpstreamError, get_json
@@ -53,17 +53,16 @@ def health(request: Request) -> Response:
         out: dict = {}
         started = time.monotonic()
         try:
-            addrs = socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)
+            ip = dns.resolve(host)
             out["dns_s"] = round(time.monotonic() - started, 2)
-            out["addrs"] = sorted({a[4][0] for a in addrs})
-            ip = next(a[4][0] for a in addrs if a[0] == socket.AF_INET)
+            out["ip"] = ip
             t = time.monotonic()
             socket.create_connection((ip, 443), timeout=5).close()
             out["tcp_s"] = round(time.monotonic() - t, 2)
             t = time.monotonic()
             get_json(url, params, service=name, timeout=10)
             out.update(ok=True, http_s=round(time.monotonic() - t, 2))
-        except (OSError, StopIteration, UpstreamError) as exc:
+        except (OSError, UpstreamError) as exc:
             out.update(ok=False, error=f"{exc.__class__.__name__}: {exc}"[:200])
         return name, out
 
