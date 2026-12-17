@@ -47,21 +47,25 @@ def health(request: Request) -> Response:
         "open_meteo": (settings.OPEN_METEO_URL, {"latitude": 39.7, "longitude": -105.0, "hourly": "wind_speed_10m"}),
     }
 
+    progress: dict[str, dict] = {name: {"stage": "dns"} for name in probes}
+
     def check(item):
         name, (url, params) = item
         host = urlsplit(url).hostname
-        out: dict = {}
+        out = progress[name]
         started = time.monotonic()
         try:
             ip = dns.resolve(host)
+            out["stage"] = "tcp"
             out["dns_s"] = round(time.monotonic() - started, 2)
             out["ip"] = ip
             t = time.monotonic()
             socket.create_connection((ip, 443), timeout=5).close()
             out["tcp_s"] = round(time.monotonic() - t, 2)
+            out["stage"] = "http"
             t = time.monotonic()
             get_json(url, params, service=name, timeout=10)
-            out.update(ok=True, http_s=round(time.monotonic() - t, 2))
+            out.update(ok=True, http_s=round(time.monotonic() - t, 2), stage="done")
         except (OSError, UpstreamError) as exc:
             out.update(ok=False, error=f"{exc.__class__.__name__}: {exc}"[:200])
         return name, out
@@ -74,7 +78,7 @@ def health(request: Request) -> Response:
         try:
             upstreams[name] = future.result(timeout=max(0.1, deadline - time.monotonic()))[1]
         except TimeoutError:
-            upstreams[name] = {"ok": False, "error": "no answer within 25 s"}
+            upstreams[name] = {**progress[name], "ok": False, "error": "no answer within 25 s"}
     pool.shutdown(wait=False)
     return Response({"status": "ok", "upstreams": upstreams})
 
