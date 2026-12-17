@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+import socket
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.http import HttpResponse
@@ -47,15 +49,34 @@ def health(request: Request) -> Response:
 
     def check(item):
         name, (url, params) = item
+        host = urlsplit(url).hostname
+        out: dict = {}
         started = time.monotonic()
         try:
-            get_json(url, params, service=name, timeout=15)
-            return name, {"ok": True, "seconds": round(time.monotonic() - started, 2)}
-        except UpstreamError as exc:
-            return name, {"ok": False, "seconds": round(time.monotonic() - started, 2), "error": str(exc)}
+            addrs = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+            out["dns_s"] = round(time.monotonic() - started, 2)
+            out["addrs"] = sorted({a[4][0] for a in addrs})
+            ip = next(a[4][0] for a in addrs if a[0] == socket.AF_INET)
+            t = time.monotonic()
+            socket.create_connection((ip, 443), timeout=5).close()
+            out["tcp_s"] = round(time.monotonic() - t, 2)
+            t = time.monotonic()
+            get_json(url, params, service=name, timeout=10)
+            out.update(ok=True, http_s=round(time.monotonic() - t, 2))
+        except (OSError, StopIteration, UpstreamError) as exc:
+            out.update(ok=False, error=f"{exc.__class__.__name__}: {exc}"[:200])
+        return name, out
 
-    with ThreadPoolExecutor(len(probes)) as pool:
-        upstreams = dict(pool.map(check, probes.items()))
+    pool = ThreadPoolExecutor(len(probes))
+    futures = {name: pool.submit(check, (name, probe)) for name, probe in probes.items()}
+    upstreams = {}
+    deadline = time.monotonic() + 25
+    for name, future in futures.items():
+        try:
+            upstreams[name] = future.result(timeout=max(0.1, deadline - time.monotonic()))[1]
+        except TimeoutError:
+            upstreams[name] = {"ok": False, "error": "no answer within 25 s"}
+    pool.shutdown(wait=False)
     return Response({"status": "ok", "upstreams": upstreams})
 
 
