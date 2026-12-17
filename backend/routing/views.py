@@ -55,12 +55,12 @@ def health(request: Request) -> Response:
         out = progress[name]
         started = time.monotonic()
         try:
-            ip = dns.resolve(host)
+            address = dns.resolve(host)
             out["stage"] = "tcp"
             out["dns_s"] = round(time.monotonic() - started, 2)
-            out["ip"] = ip
+            out["address"] = address
             t = time.monotonic()
-            socket.create_connection((ip, 443), timeout=5).close()
+            socket.create_connection((address, 443), timeout=5).close()
             out["tcp_s"] = round(time.monotonic() - t, 2)
             out["stage"] = "http"
             t = time.monotonic()
