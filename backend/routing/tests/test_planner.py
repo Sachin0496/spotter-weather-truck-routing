@@ -140,3 +140,29 @@ def test_corridor_grid_stays_in_budget_and_near_route():
         assert index.near(lon, lat, planner.CORRIDOR_RADIUS_MI + 3)
     for r, c, _, _ in grid.cells:
         assert 0 <= r < grid.rows and 0 <= c < grid.cols
+
+
+@pytest.mark.parametrize(
+    ("minute", "wind", "risk"),
+    [
+        (0, [30.0, 50.0], [1, 4]),
+        (45, [45.0, 20.0], [4, 2]),
+    ],
+)
+def test_heatmap_samples_weather_at_slider_times(monkeypatch, minute, wind, risk):
+    series = weather.Series(
+        t0=int(DEP.timestamp()),
+        wind=[30.0, 50.0, 10.0],
+        gust=[35.0, 55.0, 15.0],
+        rain=[0.8, 0.0, 0.25],
+        snow=[1.0, 0.0, 0.5],
+    )
+    monkeypatch.setattr(weather, "fetch", lambda keys, start, end: dict.fromkeys(keys, series))
+    data = planner.heatmap([[(-90.0, 35.0), (-90.0, 35.1)]], DEP.replace(minute=minute), load_lb=35_000)
+    cell = data["cells"][0]
+    # Wind is interpolated before applying the load rule. Precipitation is the
+    # total for the containing hour, and no forecast extends into the third hour.
+    assert cell["wind"][:3] == [*wind, None]
+    assert cell["risk"][:3] == [*risk, None]
+    assert cell["rain"][:3] == [0.0, 0.25, None]
+    assert cell["snow"][:3] == [0.0, 0.5, None]

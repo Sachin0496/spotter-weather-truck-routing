@@ -266,10 +266,9 @@ def _grid(west, east, south, north, step, index) -> Grid:
 
 
 def heatmap(lines: list[list[geo.Coord]], departure: datetime, load_lb: float) -> dict:
-    """Load-aware risk plus raw wind/rain/snow for every corridor cell, for each
-    hour from the departure hour to 48 hours later."""
+    """Load-aware risk and weather for each corridor cell at departure and every hour up to +48 h."""
     grid = corridor_grid(lines)
-    start_ts = int(departure.replace(minute=0, second=0, microsecond=0).timestamp())
+    start_ts = departure.timestamp()
     hours = [start_ts + h * 3600 for h in range(HEATMAP_HOURS + 1)]
     start, end = weather.date_window(departure, departure + timedelta(hours=HEATMAP_HOURS + 1))
     res = min(grid.resolution_deg, 0.1)

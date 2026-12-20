@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from django.core.cache import cache
@@ -162,11 +162,14 @@ def test_upstream_errors_become_json(monkeypatch):
 
 
 def test_heatmap_endpoint(stub_upstream):
-    body = {"routes": [line(*ORIGIN, *DEST, n=20)], "departure": departure(), "load_lb": 50000}
+    # A non-UTC departure between forecast hours, crossing midnight UTC at +1 h.
+    dep = (datetime.now(UTC) + timedelta(days=1)).replace(hour=23, minute=45, second=12, microsecond=345000)
+    local = dep.astimezone(timezone(timedelta(hours=5, minutes=30)))
+    body = {"routes": [line(*ORIGIN, *DEST, n=20)], "departure": local.isoformat(), "load_lb": 50000}
     resp = APIClient().post("/api/heatmap", body, format="json")
     assert resp.status_code == 200, resp.content
     data = resp.json()
-    assert len(data["hours"]) == 49
+    assert data["hours"] == [(dep + timedelta(hours=h)).isoformat() for h in range(49)]
     assert data["cells"] and len(data["cells"][0]["risk"]) == 49
     assert data["cells"][0]["risk"][0] == 0
     assert set(data["bounds"]) == {"west", "east", "north", "south"}

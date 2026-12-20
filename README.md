@@ -174,8 +174,11 @@ warning suggests a later departure and points at the forecast slider.
   in **Web Mercator y**, the map's own projection, so a single image stretched
   over its bounds lines up exactly with the basemap. Cell size adapts so a trip
   of any length stays at or under 300 forecast points.
-- **Data:** for each cell and each hour from departure to +48 h, the backend
-  returns the **load-aware risk level** and the raw wind, rain and snow
+- **Data:** each of the 49 slider positions is relative to the exact departure
+  time. For a 12:45 departure, +1 h shows the truck and forecast at 13:45.
+  Wind is interpolated at that time, and rain and snow use the 13:00–14:00
+  totals. At 13:00 the heatmap also uses the 13:00–14:00 totals. The backend
+  returns these values and the **load-aware risk level** for each cell
   (`POST /api/heatmap`, about 200 KB for a long trip).
 - **Rendering:** the browser bilinearly interpolates the **values** (not colours)
   onto a 6× upsampled canvas, colours them on the same green→purple ramp as the
