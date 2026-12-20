@@ -76,12 +76,14 @@ class Series:
             return None
         return Conditions(wind, gust if gust is not None else wind, rain, snow)
 
-    def hourly(self, ts: int) -> Conditions | None:
-        """Conditions for the hour starting at epoch second `ts` (on the hour).
-
-        For the heatmap: wind at the start of the hour, precipitation over it.
-        """
-        i = (ts - self.t0) // 3600
+    def hourly(self, ts: float) -> Conditions | None:
+        """Heatmap wind at `ts` and precipitation for the hour containing it."""
+        elapsed = ts - self.t0
+        if elapsed % 3600:
+            return self.at(ts)
+        # At a boundary the heatmap shows the hour ahead, while at() uses
+        # the precipitation total for the hour that just ended.
+        i = int(elapsed // 3600)
         if i < 0 or i + 1 > len(self.wind) - 1:
             return None
         wind, rain, snow = self.wind[i], self.rain[i + 1], self.snow[i + 1]

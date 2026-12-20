@@ -166,11 +166,9 @@ export default function App() {
 
   const truck = useMemo(() => {
     if (!selected || !line || !heatData) return null;
-    const t = Date.parse(heatData.hours[hour]);
-    const dep = Date.parse(plan!.departure);
-    const mile = t < dep ? (hour === 0 ? 0 : null) : mileAtTime(selected, t);
+    const mile = mileAtTime(selected, Date.parse(heatData.hours[hour]));
     return mile == null ? null : { mile, at: pointAt(line, mile) };
-  }, [selected, line, heatData, hour, plan]);
+  }, [selected, line, heatData, hour]);
 
   const onHour = useCallback((h: number) => setHour(h), []);
   const onPlaying = useCallback((p: boolean) => setPlaying(p), []);
